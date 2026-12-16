@@ -11,7 +11,9 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
-
+import random
+from django.conf import settings
+from django.core.mail import send_mail
 from .models import (
     User, Zone, Plan, CollectionSlot, Subscription,
     OnDemandRequest, Collection, Payment, FaqEntry
@@ -79,6 +81,31 @@ def calculer_quota_semaine(client):
         'frais_supp': frais,
         'illimite': plan.illimite,
     }
+
+
+def envoyer_email_securise(destinataire, sujet, message, notifier_admin=False):
+    if not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD:
+        return
+    try:
+        if destinataire:
+            send_mail(
+                sujet,
+                message,
+                settings.DEFAULT_FROM_EMAIL,
+                [destinataire],
+                fail_silently=True,
+            )
+        if notifier_admin and settings.ADMIN_NOTIFICATION_EMAIL:
+            send_mail(
+                f"[ADMIN EcoCollecte] {sujet}",
+                f"Client : {destinataire}\n\n{message}",
+                settings.DEFAULT_FROM_EMAIL,
+                [settings.ADMIN_NOTIFICATION_EMAIL],
+                fail_silently=True,
+            )
+    except Exception:
+        pass
+
 
 
 STOP_WORDS = {
@@ -188,12 +215,56 @@ class RegisterView(APIView):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        user.otp_code = str(random.randint(100000, 999999))
+        user.save()
+
+        envoyer_email_securise(
+            user.email,
+            "Code de vérification EcoCollecte (OTP)",
+            f"Bonjour {user.first_name},\n\nVotre code de vérification OTP est : {user.otp_code}\n\nL'équipe EcoCollecte.",
+            notifier_admin=True,
+        )
+
         refresh = RefreshToken.for_user(user)
         return Response({
             'user': UserSerializer(user).data,
             'access': str(refresh.access_token),
             'refresh': str(refresh),
+            'otp_sent': True,
         }, status=status.HTTP_201_CREATED)
+
+
+class SendOtpView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        email = (request.data.get('email') or '').strip()
+        user = User.objects.filter(email=email).first()
+        if not user:
+            return Response({'detail': 'Utilisateur introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+        user.otp_code = str(random.randint(100000, 999999))
+        user.save()
+        envoyer_email_securise(
+            user.email,
+            "Nouveau code OTP EcoCollecte",
+            f"Votre code de vérification OTP est : {user.otp_code}",
+        )
+        return Response({'detail': 'Code OTP envoyé par e-mail.'})
+
+
+class VerifyOtpView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        email = (request.data.get('email') or '').strip()
+        code = (request.data.get('otp_code') or '').strip()
+        user = User.objects.filter(email=email).first()
+        if not user or not user.otp_code or user.otp_code != code:
+            return Response({'detail': 'Code OTP invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        user.is_email_verified = True
+        user.otp_code = ''
+        user.save()
+        return Response({'detail': 'E-mail vérifié avec succès.', 'is_email_verified': True})
 
 
 class MeView(generics.RetrieveUpdateAPIView):
@@ -336,6 +407,13 @@ class OnDemandView(APIView):
                 reference=f"ECO-{uuid.uuid4().hex[:8].upper()}",
                 ondemand=demande,
             )
+
+        envoyer_email_securise(
+            request.user.email,
+            "Demande de collecte à la demande enregistrée",
+            f"Poids estimé : {demande.poids_estime_kg} kg | Frais : {demande.frais} FCFA | Statut : {demande.statut}",
+            notifier_admin=True,
+        )
         return Response({
             'ondemand': OnDemandRequestSerializer(demande).data,
             'payment': PaymentSerializer(payment).data if payment else None,
@@ -391,6 +469,11 @@ class CollectionUpdateView(APIView):
                 statut='EN_ATTENTE',
                 reference=f"ECO-{uuid.uuid4().hex[:8].upper()}",
             )
+        
+        msg_col = f"Votre collecte du {col.date_prevue} est marquée {col.statut} (Poids : {col.poids_kg} kg)."
+        if col.frais_supp > 0:
+            msg_col += f"\nExcédent de quota détecté : {col.frais_supp} FCFA de frais supplémentaires à régler dans l'application."
+            envoyer_email_securise(col.client.email, "Mise à jour de votre collecte", msg_col, notifier_admin=True)
         return Response({'collection': CollectionSerializer(col).data, 'quota': quota_info})
 
 
@@ -432,6 +515,12 @@ class PaymentListCreateView(APIView):
             payment.ondemand.statut = 'ACCEPTEE'
             payment.ondemand.save()
 
+        envoyer_email_securise(
+            request.user.email,
+            f"Reçu de paiement {payment.reference}",
+            f"Votre paiement de {payment.montant} FCFA ({payment.type}) via {payment.methode} a été confirmé.\nRéférence : {payment.reference}",
+            notifier_admin=True,
+        )
         return Response(PaymentSerializer(payment).data)
 
 

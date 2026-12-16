@@ -5,7 +5,7 @@ from .views import (
     SubscriptionListCreateView, SubscriptionSlotsView, QuotaCurrentView,
     OnDemandView, OnDemandAdminUpdateView, CollectionMineView, CollectionUpdateView,
     PaymentListCreateView, CollectorListCreateView, AssignmentView,
-    DashboardView, ChatbotAskView, ChatbotEvaluateView,
+    DashboardView, ChatbotAskView, ChatbotEvaluateView,SendOtpView, VerifyOtpView
 )
 
 urlpatterns = [
@@ -29,4 +29,6 @@ urlpatterns = [
     path('dashboard/', DashboardView.as_view()),
     path('chatbot/ask/', ChatbotAskView.as_view()),
     path('chatbot/evaluate/', ChatbotEvaluateView.as_view()),
+    path('auth/send-otp/', SendOtpView.as_view()),
+    path('auth/verify-otp/', VerifyOtpView.as_view()),
 ]

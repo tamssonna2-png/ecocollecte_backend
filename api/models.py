@@ -22,7 +22,8 @@ class User(AbstractUser):
     quartier = models.CharField(max_length=100, blank=True)
     zone = models.ForeignKey(Zone, null=True, blank=True, on_delete=models.SET_NULL)
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='CLIENT')
-
+    is_email_verified = models.BooleanField(default=False)
+    otp_code = models.CharField(max_length=6, blank=True)
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username']
 
