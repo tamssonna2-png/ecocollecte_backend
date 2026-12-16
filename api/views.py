@@ -94,6 +94,14 @@ def _normaliser_texte(texte):
     return [m for m in mots if m not in STOP_WORDS and len(m) > 1]
 
 
+GEMINI_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest',
+    'gemini-3.1-flash-lite',
+]
+
 def repondre_chatbot(question, use_llm=True):
     question_clean = (question or '').strip()
     if not question_clean:
@@ -101,27 +109,34 @@ def repondre_chatbot(question, use_llm=True):
 
     faqs = list(FaqEntry.objects.all())
 
-    # 1. Mode LLM (si GEMINI_API_KEY est définie dans .env)
+    # 1. Mode LLM avec cascade de modèles (si GEMINI_API_KEY est définie dans .env)
     api_key = os.getenv('GEMINI_API_KEY', '').strip()
     if use_llm and api_key and faqs:
-        try:
-            contexte_faq = "\n".join([f"- Q: {f.question}\n  R: {f.reponse}" for f in faqs])
-            prompt = (
-                "Tu es l'assistant officiel d'EcoCollecte (collecte de déchets ménagers). "
-                "Réponds de manière concise en français en te basant UNIQUEMENT sur la FAQ ci-dessous. "
-                "N'invente aucun tarif. Si la réponse n'est pas dans la FAQ, réponds exactement : "
-                "\"Je n'ai pas assez d'informations sur ce point, veuillez contacter le support EcoCollecte.\"\n\n"
-                f"FAQ :\n{contexte_faq}\n\nQuestion client : {question_clean}"
-            )
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-            payload = json.dumps({'contents': [{'parts': [{'text': prompt}]}]}).encode('utf-8')
-            req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-                texte_llm = data['candidates'][0]['content']['parts'][0]['text'].strip()
-                return {'reponse': texte_llm, 'source': 'FAQ + Gemini', 'score': 1.0, 'moteur': 'gemini'}
-        except Exception:
-            pass
+        contexte_faq = "\n".join([f"- Q: {f.question}\n  R: {f.reponse}" for f in faqs])
+        prompt = (
+            "Tu es l'assistant officiel d'EcoCollecte (plateforme de collecte de déchets ménagers). "
+            "Si le client te salue ou demande qui tu es, présente-toi brièvement et dis que tu peux l'aider sur les tarifs, abonnements, créneaux, paiements et collectes à la demande. "
+            "Pour toute question sur le service, réponds de manière concise en français en te basant UNIQUEMENT sur la FAQ ci-dessous, sans jamais inventer de tarif. "
+            "Si la question est hors-sujet (météo, sport, etc.) ou absente de la FAQ, réponds exactement : "
+            "\"Je n'ai pas assez d'informations sur ce point, veuillez contacter le support EcoCollecte.\"\n\n"
+            f"FAQ :\n{contexte_faq}\n\nQuestion client : {question_clean}"
+        )
+        payload = json.dumps({'contents': [{'parts': [{'text': prompt}]}]}).encode('utf-8')
+        for model in GEMINI_MODELS:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    texte_llm = data['candidates'][0]['content']['parts'][0]['text'].strip()
+                    return {
+                        'reponse': texte_llm,
+                        'source': f'FAQ + {model}',
+                        'score': 1.0,
+                        'moteur': f'gemini ({model})',
+                    }
+            except Exception:
+                continue
 
     # 2. Mode FAQ par similarité
     q_words = set(_normaliser_texte(question_clean))
