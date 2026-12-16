@@ -5,7 +5,7 @@ import urllib.request
 import uuid
 from datetime import date, timedelta
 from difflib import SequenceMatcher
-
+from datetime import date, time, timedelta
 from django.db.models import Sum
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
@@ -257,14 +257,31 @@ class SubscriptionSlotsView(APIView):
     def post(self, request, pk):
         sub = Subscription.objects.get(id=pk, client=request.user)
         slot_ids = request.data.get('slot_ids', [])
-        if len(slot_ids) > sub.plan.jours_max:
+        custom_slots = request.data.get('custom_slots', [])
+
+        if len(slot_ids) + len(custom_slots) > sub.plan.jours_max:
             return Response(
                 {'detail': f"Maximum {sub.plan.jours_max} créneau(x) autorisé(s) pour le plan {sub.plan.nom}."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        slots = CollectionSlot.objects.filter(id__in=slot_ids)
-        sub.slots.set(slots)
-        for idx, _ in enumerate(slots):
+
+        selected_slots = list(CollectionSlot.objects.filter(id__in=slot_ids))
+        user_zone = request.user.zone or Zone.objects.first()
+
+        for cs in custom_slots:
+            jour = (cs.get('jour_semaine') or '').strip()
+            h_deb_str = cs.get('heure_debut', '08:00')
+            h_fin_str = cs.get('heure_fin', '11:00')
+            if jour and user_zone:
+                hd = time(*[int(x) for x in h_deb_str.split(':')[:2]])
+                hf = time(*[int(x) for x in h_fin_str.split(':')[:2]])
+                slot_obj, _ = CollectionSlot.objects.get_or_create(
+                    zone=user_zone, jour_semaine=jour, heure_debut=hd, heure_fin=hf
+                )
+                selected_slots.append(slot_obj)
+
+        sub.slots.set(selected_slots)
+        for idx, _ in enumerate(selected_slots):
             Collection.objects.get_or_create(
                 client=request.user,
                 date_prevue=date.today() + timedelta(days=idx + 1),
@@ -272,7 +289,6 @@ class SubscriptionSlotsView(APIView):
                 defaults={'statut': 'PLANIFIEE'},
             )
         return Response(SubscriptionSerializer(sub).data)
-
 
 # ==========================================
 # QUOTA, À LA DEMANDE & COLLECTES (UC07, UC10, UC22-UC23)

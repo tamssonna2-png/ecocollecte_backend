@@ -24,18 +24,30 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=4)
+    password = serializers.CharField(write_only=True, min_length=8)
+    password_confirm = serializers.CharField(write_only=True, min_length=8)
+    zone_nom = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     class Meta:
         model = User
         fields = [
-            'email', 'password', 'first_name', 'last_name',
-            'telephone', 'adresse', 'quartier', 'zone'
+            'email', 'password', 'password_confirm', 'first_name', 'last_name',
+            'telephone', 'adresse', 'quartier', 'zone', 'zone_nom'
         ]
 
+    def validate(self, attrs):
+        if attrs.get('password') != attrs.get('password_confirm'):
+            raise serializers.ValidationError({'password_confirm': 'Les mots de passe ne correspondent pas.'})
+        return attrs
+
     def create(self, validated_data):
+        validated_data.pop('password_confirm', None)
+        zone_nom = (validated_data.pop('zone_nom', '') or '').strip()
+        zone = validated_data.get('zone')
+        if not zone and zone_nom:
+            zone, _ = Zone.objects.get_or_create(nom=zone_nom, defaults={'ville': 'Yaoundé'})
         email = validated_data['email']
-        user = User.objects.create_user(
+        return User.objects.create_user(
             username=email,
             email=email,
             password=validated_data['password'],
@@ -43,11 +55,10 @@ class RegisterSerializer(serializers.ModelSerializer):
             last_name=validated_data.get('last_name', ''),
             telephone=validated_data.get('telephone', ''),
             adresse=validated_data.get('adresse', ''),
-            quartier=validated_data.get('quartier', ''),
-            zone=validated_data.get('zone'),
+            quartier=validated_data.get('quartier', zone_nom),
+            zone=zone,
             role='CLIENT',
         )
-        return user
 
 
 class PlanSerializer(serializers.ModelSerializer):
